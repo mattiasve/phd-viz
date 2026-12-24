@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Viscous penalty term: interactive sketches</title>
+<style>
+:root{--bg:#fff;--ink:#22252b;--mute:#626873;--line:#8a9099;--card:#f3f4f6;--grey:#8a9099;
+--orange:#cf4f22;--teal:#12805e;--violet:#7269d6;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#17191d;--ink:#eceef1;--mute:#a6adb8;--line:#8a9099;--card:#23262c;
+--orange:#f0815a;--teal:#43c79b;--violet:#9d96f0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:26px;line-height:1.25;margin:0 0 8px}
+h2{font-size:19px;margin:56px 0 4px}
+p{margin:0 0 12px;color:var(--mute)}
+svg{display:block;width:100%;height:auto}
+svg text{fill:var(--ink);font:14px system-ui,sans-serif}
+svg text.b{font-weight:700;font-size:16px}
+svg text.s{fill:var(--mute);font-size:13px}
+#prism{cursor:grab;touch-action:pan-y}
+#prism:active{cursor:grabbing}
+.ctl{display:grid;grid-template-columns:minmax(150px,auto) 1fr 84px;gap:8px 14px;align-items:center;margin:10px 0 16px;font-size:14px}
+.ctl output{text-align:right;font-variant-numeric:tabular-nums}
+.ctl input{width:100%;min-width:0;accent-color:var(--violet)}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}
+.out div{background:var(--card);border-radius:6px;padding:10px 12px;font-size:13px;color:var(--mute)}
+.out b{display:block;font-size:19px;color:var(--ink);font-variant-numeric:tabular-nums}
+.btn{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button{font:14px system-ui,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>Viscous penalty term: interactive sketches</h1>
+<p>Slopes and thicknesses are exaggerated in the drawings. The Δt values are orders of magnitude for a fully explicit scheme, without the implicit–explicit splitting.</p>
+
+<h2>1. Penalty factor and layer thickness</h2>
+<p>The orange line is the face shared by two prisms. Its width shows the penalty factor σ<sub>d</sub>.</p>
+<div id="s1"></div>
+
+<h2>2. Element size normal to each face</h2>
+<p>The size that sets σ<sub>d</sub> is the prism volume divided by the face area.</p>
+<div id="s2"></div>
+
+<h2>3. Layer tilt and plane of viscosity</h2>
+<p>The penalty only sees the planar viscosity ν<sub>p</sub> when the two are not aligned.</p>
+<div id="s3"></div>
+
+<h2>4. The prism in 3D: n, m and n<sub>h</sub></h2>
+<p>Use the sliders or drag the drawing to rotate it. Faded arrows are behind the prism. The length of m is scaled to fit, but it does grow as the layer gets thinner.</p>
+<div id="s4"></div>
+
+<h2>5. Why n = n<sub>h</sub> on a lateral face</h2>
+<p>Tilting the layer changes the normal of the top face, never that of the vertical side.</p>
+<div id="s5"></div>
+</main>
+
+<script>
+/* ---------- helpers ---------- */
+const C = {o:'var(--orange)', t:'var(--teal)', v:'var(--violet)', g:'var(--grey)'};
+const rad = d => d*Math.PI/180;
+const f1 = v => v.toFixed(1);
+
+// "n_h" is written as n with subscript h
+function text(x, y, s, cls='', anchor='start') {
+  const t = s.replace(/_(\w)/g, '<tspan dy="4" font-size="11">$1</tspan><tspan dy="-4">&#8203;</tspan>');
+  return `<text x="${f1(x)}" y="${f1(y)}" class="${cls}" text-anchor="${anchor}">${t}</text>`;
+}
+function line(a, b, c, w=1, dash='') {
+  return `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${c}" stroke-width="${w}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
+}
+function poly(p, fill, op, w=1) {
+  return `<polygon points="${p.map(q=>q.map(f1).join()).join(' ')}" fill="${fill}" fill-opacity="${op}" stroke="${C.g}" stroke-width="${w}" stroke-linejoin="round"/>`;
+}
+function head(a, b, c, w) {            // arrow head at b
+  const L = Math.hypot(b[0]-a[0], b[1]-a[1]), h = Math.min(7+1.8*w, L);
+  if (L < 1) return '';
+  const u = [(b[0]-a[0])/L, (b[1]-a[1])/L], q = [b[0]-h*u[0], b[1]-h*u[1]], k = h*0.42;
+  return `<polygon points="${[b,[q[0]-k*u[1],q[1]+k*u[0]],[q[0]+k*u[1],q[1]-k*u[0]]].map(r=>r.map(f1).join()).join(' ')}" fill="${c}"/>`;
+}
+function arrow(a, b, c, w=2, dash='', both=false) {
+  const L = Math.hypot(b[0]-a[0], b[1]-a[1]);
+  if (L < 3) return '';
+  const h = Math.min(5+1.4*w, L*0.8), u = [(b[0]-a[0])/L, (b[1]-a[1])/L];
+  const e = [b[0]-h*u[0], b[1]-h*u[1]], s = both ? [a[0]+h*u[0], a[1]+h*u[1]] : a;
+  return line(s, e, c, w, dash) + head(a, b, c, w) + (both ? head(b, a, c, w) : '');
+}
+function time(s) {
+  if (!isFinite(s)) return 'no limit';
+  if (s < 60) return '~ ' + (s < 10 ? s.toPrecision(2) : s.toFixed(0)) + ' s';
+  if (s < 3600) return '~ ' + (s/60).toPrecision(2) + ' min';
+  if (s < 86400) return '~ ' + (s/3600).toPrecision(2) + ' h';
+  return '> 1 day';
+}
+const num = v => v === 0 ? '0' : v < 0.001 ? v.toExponential(1) : v < 100 ? String(+v.toPrecision(3)) : v.toFixed(0);
+
+// builds svg + sliders + result cards, and redraws on every input
+function sketch(id, H, label, sliders, draw) {
+  const root = document.getElementById(id), val = {}, api = {val};
+  root.innerHTML = `<svg viewBox="0 0 680 ${H}" role="img" aria-label="${label}"></svg><div class="ctl">` +
+    sliders.map(s => `<label for="${id}-${s.k}">${s.name}</label><input type="range" id="${id}-${s.k}" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.v}"><output for="${id}-${s.k}"></output>`).join('') +
+    `</div><div class="out"></div>`;
+  const svg = root.querySelector('svg'), out = root.querySelector('.out'), inputs = root.querySelectorAll('input');
+  api.svg = svg; api.root = root;
+  api.update = () => {
+    sliders.forEach((s, i) => {
+      val[s.k] = s.map ? s.map(+inputs[i].value) : +inputs[i].value;
+      const shown = s.fmt ? s.fmt(val[s.k]) : num(val[s.k]) + (s.unit || '');
+      inputs[i].nextElementSibling.textContent = shown;
+      inputs[i].setAttribute('aria-valuetext', shown);
+    });
+    const r = draw(val);
+    svg.innerHTML = r.svg;
+    out.innerHTML = r.out.map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join('');
+  };
+  api.set = o => { sliders.forEach((s, i) => { if (s.k in o) inputs[i].value = o[s.k]; }); api.update(); };
+  inputs.forEach(i => i.addEventListener('input', api.update));
+  api.update();
+  return api;
+}
+const logViscosity = (k, name) => ({k, name, min:0, max:3, step:0.05, v:2, map:x => 10**x, fmt:v => num(+v.toPrecision(2)) + ' m²/s'});
+
+/* ---------- 1. penalty and thickness ---------- */
+sketch('s1', 350, 'Two stacked prisms and the velocity profile across one layer', [
+  {k:'e',  name:'Layer thickness ε', min:2, max:20, step:0.5, v:10, unit:' m'},
+  {k:'a',  name:'Layer slope angle', min:0, max:15, step:0.5, v:8, unit:'°'},
+  logViscosity('nu', 'Viscosity ν<sub>h</sub>'),
+  {k:'du', name:'Velocity change δu', min:0.02, max:0.2, step:0.01, v:0.1, unit:' m/s'}
+], ({e, a, nu, du}) => {
+  const h = e*5.5, sd = 20/(3*e), nx2 = Math.sin(rad(a))**2, r = 120*Math.tan(rad(a)), y = 180;
+  const L = [50, y+r], R = [290, y-r], up = p => [p[0], p[1]-h], dn = p => [p[0], p[1]+h];
+  let s = text(50, 20, 'Two stacked prisms') + text(430, 20, 'Velocity across one layer');
+  s += poly([L, R, up(R), up(L)], C.v, .2) + poly([L, R, dn(R), dn(L)], C.v, .38);
+  s += line(L, R, C.o, 0.8 + 2.7*sd);
+  s += arrow([308, R[1]], [308, R[1]-h], C.g, 1, '', true) + text(320, R[1]-h/2+5, 'ε', 'b');
+  s += poly([[430,y-h/2],[630,y-h/2],[630,y+h/2],[430,y+h/2]], C.v, .2);
+  const w = du*700;
+  s += line([460, y+h/2], [460+w, y-h/2], C.o, 3);
+  s += line([460, y-h/2], [460, y+h/2], C.g, 1, '3 3');
+  s += arrow([460, 260], [460+w, 260], C.g, 1, '', w > 24) + text(460, 284, 'δu');
+  return {svg:s, out:[
+    ['Gradient δu/ε', num(du/e) + ' s⁻¹'],
+    ['σ<sub>d</sub> = 20/(3ε)', num(sd) + ' m⁻¹'],
+    ['n·ν·n = n<sub>x</sub>² ν<sub>h</sub>', num(nx2*nu) + ' m²/s'],
+    ['Δt ≲ ε²/(n<sub>x</sub>² ν<sub>h</sub>)', time(nx2 ? e*e/(nx2*nu) : Infinity)]]};
+});
+
+/* ---------- 2. size normal to each face ---------- */
+sketch('s2', 300, 'Side view and top view of a prism with the size normal to each face', [
+  {k:'e', name:'Layer thickness ε', min:2, max:20, step:0.5, v:12, unit:' m'},
+  {k:'l', name:'Triangle side L', min:200, max:2000, step:50, v:1000, unit:' m'}
+], ({e, l}) => {
+  const h = e*5.5, w = 90 + l*0.07, x0 = 60, x1 = x0+w, yb = 215, yt = yb-h, ym = (yb+yt)/2;
+  let s = text(x0, 20, 'Side view');
+  s += poly([[x0,yt],[x1,yt],[x1,yb],[x0,yb]], C.g, .14);
+  s += line([x0,yt], [x1,yt], C.o, 4) + line([x0,yb], [x1,yb], C.o, 4) + line([x1,yt], [x1,yb], C.t, 4);
+  s += arrow([x0+w/2, yt], [x0+w/2, yt-44], C.o, 2) + text(x0+w/2+10, yt-30, 'n', 'b');
+  s += arrow([x1, ym], [x1+44, ym], C.t, 2) + text(x1+50, ym+5, 'n', 'b');
+  s += arrow([x0-16, yt], [x0-16, yb], C.o, 1.5, '', true) + text(x0-26, ym+5, 'ε', 'b', 'end');
+  s += arrow([x1-w/2, yb+22], [x1, yb+22], C.t, 1.5, '', true) + text(x1-w/4, yb+46, 'A/L', 'b', 'middle');
+  const q = 60 + l*0.055, X = 440+q, Y = 215;       // right isosceles triangle, side L on the right
+  s += text(440, 20, 'Top view');
+  s += poly([[X,Y],[X-q,Y],[X,Y-q]], C.o, .22) + line([X,Y], [X,Y-q], C.t, 4);
+  s += text(X+12, Y-q/2+5, 'L', 'b') + text(X-q*0.3, Y-q*0.2, 'A', 'b', 'middle');
+  s += arrow([X-q/2, Y+22], [X, Y+22], C.t, 1.5, '', true) + text(X-q/4, Y+46, 'A/L', 'b', 'middle');
+  return {svg:s, out:[
+    ['Size through top/bottom: ε', num(e) + ' m'],
+    ['σ<sub>d</sub> on top/bottom', num(20/(3*e)) + ' m⁻¹'],
+    ['Size through side: A/L = L/2', num(l/2) + ' m'],
+    ['σ<sub>d</sub> on side', num(20/(3*l/2)) + ' m⁻¹']]};
+});
+
+/* ---------- 3. layer tilt and plane of viscosity ---------- */
+const s3 = sketch('s3', 330, 'A layer and the plane of viscosity', [
+  {k:'a',  name:'Layer tilt', min:0, max:25, step:0.5, v:15, unit:'°'},
+  {k:'b',  name:'Viscosity plane tilt', min:0, max:25, step:0.5, v:0, unit:'°'},
+  {k:'e',  name:'Layer thickness ε', min:2, max:20, step:0.5, v:8, unit:' m'},
+  logViscosity('nu', 'Planar viscosity ν<sub>p</sub>')
+], ({a, b, e, nu}) => {
+  const c = [340, 170], W = 220, h = e*5, ta = Math.tan(rad(a)), r = W*ta;
+  const TL = [c[0]-W, c[1]+r-h/2], TR = [c[0]+W, c[1]-r-h/2], BL = [TL[0], TL[1]+h], BR = [TR[0], TR[1]+h];
+  let s = poly([TL, TR, BR, BL], C.g, .15) + line(TL, TR, C.o, 3) + line(BL, BR, C.o, 3);
+  const u = [Math.cos(rad(b)), -Math.sin(rad(b))], D = 170;
+  s += arrow([c[0]-D*u[0], c[1]-D*u[1]], [c[0]+D*u[0], c[1]+D*u[1]], C.t, 3, '', true);
+  const slope = ta - Math.tan(rad(b));               // where the viscosity arrow crosses the faces
+  if (Math.abs(slope) > 1e-6) for (const k of [-1, 1]) {
+    const dx = k*h/2/slope;
+    if (Math.abs(dx) < D*u[0]) s += `<circle cx="${f1(c[0]+dx)}" cy="${f1(c[1]-dx*Math.tan(rad(b)))}" r="5" fill="${C.o}"/>`;
+  }
+  const p = [c[0]+60, c[1]-60*ta-h/2], n = [-Math.sin(rad(a)), -Math.cos(rad(a))];
+  s += arrow(p, [p[0]+58*n[0], p[1]+58*n[1]], C.o, 2.5) + text(p[0]+58*n[0]+10, p[1]+58*n[1]+6, 'n', 'b');
+  s += line([40,316], [70,316], C.t, 3) + text(80, 321, 'plane of viscosity', 's') + line([230,316], [260,316], C.o, 3) + text(270, 321, 'top and bottom faces', 's');
+  const f = Math.sin(rad(a-b))**2, sd = 20/(3*e);
+  return {svg:s, out:[
+    ['σ<sub>d</sub>', num(sd) + ' m⁻¹'],
+    ['n·ν<sub>p</sub>·n', num(f*nu) + ' m²/s'],
+    ['Penalty strength σ<sub>d</sub> n·ν<sub>p</sub>·n', num(sd*f*nu) + ' m/s'],
+    ['Δt ≲ ε²/(n·ν<sub>p</sub>·n)', time(f ? e*e/(f*nu) : Infinity)]]};
+});
+const presets = document.createElement('div');
+presets.className = 'btn';
+[['σ-geo',15,0],['σ-isosigma',15,15],['z*-geo',0,0],['z*-isosigma',0,15]].forEach(([t, a, b]) => {
+  const k = document.createElement('button'); k.type = 'button'; k.textContent = t;
+  k.onclick = () => s3.set({a, b}); presets.append(k);
+});
+s3.svg.after(presets);
+
+/* ---------- 4. 3D prism ---------- */
+const dot = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const sub = (a, b) => a.map((v, i) => v-b[i]);
+const add = (a, b, k=1) => a.map((v, i) => v+k*b[i]);
+const unit = a => { const l = Math.hypot(...a); return a.map(v => v/l); };
+const mean = p => [0,1,2].map(i => p.reduce((s, q) => s+q[i], 0)/p.length);
+
+const s4 = sketch('s4', 460, '3D prism with the vectors n, m and n_h', [
+  {k:'az', name:'Rotate (left–right)', min:-180, max:180, step:1, v:40, fmt:v => v+'°'},
+  {k:'el', name:'Rotate (up–down)', min:-85, max:85, step:1, v:28, fmt:v => v+'°'},
+  {k:'th', name:'Layer tilt', min:0, max:40, step:1, v:25, fmt:v => v+'°'},
+  {k:'e',  name:'Layer thickness ε', min:0.5, max:1.2, step:0.05, v:0.7, fmt:v => v.toFixed(2)}
+], ({az, el, th, e}) => {
+  const S = 105, O = [340, 235], A = rad(az), E = rad(el);
+  const right = [Math.cos(A), Math.sin(A), 0];                       // screen axes in 3D
+  const view = [Math.cos(E)*Math.sin(A), -Math.cos(E)*Math.cos(A), Math.sin(E)];  // towards the viewer
+  const up = [-Math.sin(E)*Math.sin(A), Math.sin(E)*Math.cos(A), Math.cos(E)];
+  const P = p => [O[0]+S*dot(p, right), O[1]-S*dot(p, up)];
+  const g = Math.tan(rad(th)), tri = [[-1.15,-0.75],[1.15,-0.75],[0,1.25]];
+  const top = tri.map(([x,y]) => [x, y, g*x+e/2]), bot = tri.map(([x,y]) => [x, y, g*x-e/2]);
+  const nTop = unit([-g, 0, 1]);
+  const faces = [{p:top, n:nTop, top:1}, {p:[...bot].reverse(), n:nTop.map(v => -v)}];
+  for (let i = 0; i < 3; i++) {
+    const j = (i+1)%3, d = sub([...tri[j],0], [...tri[i],0]);
+    faces.push({p:[top[i], top[j], bot[j], bot[i]], n:unit([d[1], -d[0], 0]), side:1});
+  }
+  const N = 0.85, M = 2/(e*Math.cos(rad(th)));                        // |m| = |grad z^|
+  const arrows = f => {
+    const c = mean(f.p), a = P(c), tip = P(add(c, f.n, N)); let s = '';
+    const lab = (t, q, side) => {                                    // label beside the arrow tip
+      const L = Math.hypot(q[0]-a[0], q[1]-a[1]) || 1, u = [(q[0]-a[0])/L, (q[1]-a[1])/L];
+      return text(q[0]+14*u[0]-side*13*u[1], q[1]+14*u[1]+side*13*u[0]+5, t, 'b', 'middle');
+    };
+    s += arrow(a, tip, C.o, 4);
+    if (f.top) {
+      const nh = [f.n[0], f.n[1], 0], q = P(add(c, nh, N)), m = P(add(c, f.n, 0.4*M));
+      if (th > 0) {
+        s += line(q, tip, C.g, 1, '3 3') + arrow(a, q, C.o, 2, '5 3');
+        if (Math.hypot(q[0]-a[0], q[1]-a[1]) > 12) s += lab('n_h', q, 0);
+      }
+      s += arrow(a, m, C.t, 2) + lab('m', m, -1) + lab('n', tip, 1);
+    } else if (!f.side || dot(f.n, view) > 1e-3) s += lab(f.side ? 'n = n_h' : 'n', add(tip, sub(tip, a), f.side ? 0.12 : 0), 0);
+    return s + `<circle cx="${f1(a[0])}" cy="${f1(a[1])}" r="3.5" fill="${C.o}"/>`;
+  };
+  const vis = faces.filter(f => dot(f.n, view) > 1e-3), hid = faces.filter(f => !vis.includes(f));
+  let s = `<g opacity=".35">${hid.map(arrows).join('')}</g>`;
+  s += hid.map(f => `<polygon points="${f.p.map(q => P(q).map(f1).join()).join(' ')}" fill="none" stroke="${C.g}" stroke-dasharray="4 4"/>`).join('');
+  s += vis.map(f => poly(f.p.map(P), f.top || !f.side ? C.v : C.g, f.side ? .22 : .32, 1.2)).join('');
+  s += vis.map(arrows).join('');
+  const i = tri.map((_, k) => k).sort((a, b) => P(top[a])[0]-P(top[b])[0])[0];   // ε beside the leftmost edge
+  const q1 = P(top[i]), q2 = P(bot[i]);
+  if (Math.abs(q1[1]-q2[1]) > 18) s += arrow([q1[0]-16,q1[1]], [q2[0]-16,q2[1]], C.g, 1, '', true) + text(q1[0]-26, (q1[1]+q2[1])/2+5, 'ε', 'b', 'end');
+  const o = [60, 400];                                                // axes
+  [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]].forEach(([t, v]) => {
+    const d = [dot(v, right), -dot(v, up)];
+    s += arrow(o, [o[0]+34*d[0], o[1]+34*d[1]], C.g, 1.2);
+    if (Math.hypot(...d) > .3) s += text(o[0]+46*d[0], o[1]+46*d[1]+4, t, 's', 'middle');
+  });
+  return {svg:s, out:[
+    ['Top face: |n<sub>h</sub>|', Math.sin(rad(th)).toFixed(2)],
+    ['Top face: n<sub>z</sub>', Math.cos(rad(th)).toFixed(2)],
+    ['Side faces: |n<sub>h</sub>|', '1.00'],
+    ['|m| = 2/(ε n<sub>z</sub>)', M.toFixed(2)]]};
+});
+let drag = null;
+s4.svg.id = 'prism';
+s4.svg.addEventListener('pointerdown', ev => { drag = [ev.clientX, ev.clientY, s4.val.az, s4.val.el]; s4.svg.setPointerCapture(ev.pointerId); });
+s4.svg.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  let az = drag[2] - (ev.clientX-drag[0])*0.5; az = ((az+180)%360+360)%360-180;
+  s4.set({az, el:Math.max(-85, Math.min(85, drag[3] + (ev.clientY-drag[1])*0.5))});
+});
+['pointerup','pointercancel'].forEach(t => s4.svg.addEventListener(t, () => drag = null));
+
+/* ---------- 5. lateral normal, side view ---------- */
+sketch('s5', 330, 'Side view: the lateral normal stays horizontal', [
+  {k:'a', name:'Layer tilt', min:0, max:35, step:1, v:18, fmt:v => v+'°'},
+  {k:'e', name:'Layer thickness ε', min:4, max:20, step:0.5, v:14, unit:' m'}
+], ({a, e}) => {
+  const h = e*5, r = 130*Math.tan(rad(a)), x0 = 170, x1 = 430, y = 170;
+  const TL = [x0, y+r-h/2], TR = [x1, y-r-h/2], BR = [x1, y-r+h/2], BL = [x0, y+r+h/2];
+  let s = poly([TL, TR, BR, BL], C.g, .15) + line(TL, TR, C.v, 4) + line(TR, BR, C.t, 4);
+  const p = [300, y-h/2], n = [-Math.sin(rad(a)), -Math.cos(rad(a))], N = 90, t = [p[0]+N*n[0], p[1]+N*n[1]], q = [t[0], p[1]];
+  if (a > 0) s += line(q, t, C.g, 1, '3 3') + arrow(p, q, C.o, 2, '5 3');
+  if (a > 5) s += text(q[0]-8, q[1]-4, 'n_h', 'b', 'end');
+  s += arrow(p, t, C.o, 3.5) + text(t[0]+12, t[1]+12, 'n', 'b');
+  const m = [x1, y-r];
+  s += arrow(m, [m[0]+N, m[1]], C.o, 3.5) + text(m[0]+N+12, m[1]+5, 'n = n_h', 'b');
+  s += line([40,318], [70,318], C.v, 4) + text(80, 323, 'top face', 's') + line([170,318], [200,318], C.t, 4) + text(210, 323, 'lateral face', 's');
+  return {svg:s, out:[
+    ['Top face: |n<sub>h</sub>|', Math.sin(rad(a)).toFixed(2)],
+    ['Top face: n<sub>z</sub>', Math.cos(rad(a)).toFixed(2)],
+    ['Lateral face: |n<sub>h</sub>|', '1.00'],
+    ['Lateral face: n<sub>z</sub>', '0.00']]};
+});
+</script>
+</body>
+</html>
